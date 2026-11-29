@@ -3,3 +3,4 @@ __pycache__/
 render-output/
 downloaded-frames/
 final/
+.blender-cache/

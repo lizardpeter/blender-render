@@ -145,6 +145,15 @@ jobs:
             export DEVICE=CPU RUNNER=ubuntu-24.04 FORMAT=PNG FPS=24 VIDEO=true THREADS=0
           fi
           python3 scripts/plan.py
+      - name: Restore Blender package cache
+        uses: actions/cache@v4
+        with:
+          path: .blender-cache
+          key: blender-linux-x64-v2-${{ fromJSON(steps.plan.outputs.config).version }}
+      - name: Prepare verified Blender package
+        env:
+          BLENDER_VERSION: ${{ fromJSON(steps.plan.outputs.config).version }}
+        run: bash scripts/install-blender.sh "$BLENDER_VERSION" download-only
 
   render:
     name: Frames ${{ matrix.start }}–${{ matrix.end }}
@@ -160,6 +169,11 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
+      - name: Restore shared Blender package
+        uses: actions/cache/restore@v4
+        with:
+          path: .blender-cache
+          key: blender-linux-x64-v2-${{ fromJSON(needs.plan.outputs.config).version }}
       - name: Install exact Blender release
         env:
           BLENDER_VERSION: ${{ fromJSON(needs.plan.outputs.config).version }}
