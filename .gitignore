@@ -1,0 +1,5 @@
+*.blend1
+__pycache__/
+render-output/
+downloaded-frames/
+final/
