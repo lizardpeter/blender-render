@@ -1,0 +1,222 @@
+name: Render Blender animation
+run-name: ${{ github.event_name == 'push' && 'Two-frame smoke test' || format('Render {0} ({1}–{2})', inputs.blend_file, inputs.frame_start, inputs.frame_end) }}
+on:
+  workflow_dispatch:
+    inputs:
+      blend_file:
+        description: "Repository-relative .blend file"
+        type: string
+        required: true
+        default: "scenes/scene.blend"
+      blender_version:
+        description: "Exact Blender release"
+        type: string
+        required: true
+        default: "5.3.0"
+      frame_start:
+        description: "First frame (inclusive)"
+        type: number
+        required: true
+        default: 1
+      frame_end:
+        description: "Last frame (inclusive)"
+        type: number
+        required: true
+        default: 250
+      workers:
+        description: "Number of frame shards (1–256)"
+        type: number
+        required: true
+        default: 20
+      max_parallel:
+        description: "Maximum simultaneous jobs (1–256)"
+        type: number
+        required: true
+        default: 20
+      engine:
+        description: "Rendering engine"
+        type: choice
+        required: true
+        default: "CYCLES"
+        options: ["CYCLES","EEVEE"]
+      width:
+        description: "Width (0 = scene)"
+        type: number
+        required: true
+        default: 1920
+      height:
+        description: "Height (0 = scene)"
+        type: number
+        required: true
+        default: 1080
+      scale:
+        description: "Resolution percentage"
+        type: number
+        required: true
+        default: 100
+      samples:
+        description: "Render samples (0 = scene)"
+        type: number
+        required: true
+        default: 128
+      denoiser:
+        description: "Cycles denoiser"
+        type: choice
+        required: true
+        default: "OIDN"
+        options: ["OIDN","OPTIX","NONE","SCENE"]
+      device:
+        description: "Cycles compute device"
+        type: choice
+        required: true
+        default: "CPU"
+        options: ["CPU","CUDA","OPTIX","HIP","ONEAPI"]
+      runner:
+        description: "Linux x64 runner label (custom GPU labels supported)"
+        type: string
+        required: true
+        default: "ubuntu-24.04"
+      format:
+        description: "Image output format"
+        type: choice
+        required: true
+        default: "PNG"
+        options: ["PNG","OPEN_EXR"]
+      fps:
+        description: "Video/scene FPS (0 = scene)"
+        type: number
+        required: true
+        default: 0
+      video:
+        description: "Assemble silent MP4 (PNG only)"
+        type: boolean
+        required: true
+        default: true
+      threads:
+        description: "CPU threads per job (0 = auto)"
+        type: number
+        required: true
+        default: 0
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/render.yml'
+      - 'scripts/**'
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      config: ${{ steps.plan.outputs.config }}
+      parallel: ${{ steps.plan.outputs.parallel }}
+      runner: ${{ steps.plan.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate settings and distribute frames
+        id: plan
+        env:
+          SMOKE: ${{ github.event_name == 'push' }}
+          SCENE: ${{ inputs.blend_file }}
+          VERSION: ${{ inputs.blender_version }}
+          START: ${{ inputs.frame_start }}
+          END: ${{ inputs.frame_end }}
+          WORKERS: ${{ inputs.workers }}
+          PARALLEL: ${{ inputs.max_parallel }}
+          ENGINE: ${{ inputs.engine }}
+          WIDTH: ${{ inputs.width }}
+          HEIGHT: ${{ inputs.height }}
+          SCALE: ${{ inputs.scale }}
+          SAMPLES: ${{ inputs.samples }}
+          DENOISER: ${{ inputs.denoiser }}
+          DEVICE: ${{ inputs.device }}
+          RUNNER: ${{ inputs.runner }}
+          FORMAT: ${{ inputs.format }}
+          FPS: ${{ inputs.fps }}
+          VIDEO: ${{ inputs.video }}
+          THREADS: ${{ inputs.threads }}
+        run: |
+          if [[ "$SMOKE" == true ]]; then
+            export SCENE=smoke.blend VERSION=5.3.0 START=1 END=2 WORKERS=2 PARALLEL=2
+            export ENGINE=CYCLES WIDTH=128 HEIGHT=128 SCALE=100 SAMPLES=2 DENOISER=OIDN
+            export DEVICE=CPU RUNNER=ubuntu-24.04 FORMAT=PNG FPS=24 VIDEO=true THREADS=0
+          fi
+          python3 scripts/plan.py
+
+  render:
+    name: Frames ${{ matrix.start }}–${{ matrix.end }}
+    needs: plan
+    runs-on: ${{ fromJSON(needs.plan.outputs.runner) }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Install exact Blender release
+        env:
+          BLENDER_VERSION: ${{ fromJSON(needs.plan.outputs.config).version }}
+        run: bash scripts/install-blender.sh "$BLENDER_VERSION"
+      - name: Render frame shard
+        env:
+          RENDER_CONFIG: ${{ needs.plan.outputs.config }}
+          RENDER_SHARD: ${{ toJSON(matrix) }}
+          RENDER_OUTPUT: render-output
+          SCENE: ${{ fromJSON(needs.plan.outputs.config).scene }}
+          SMOKE: ${{ fromJSON(needs.plan.outputs.config).smoke }}
+        run: |
+          rm -rf render-output
+          if [[ "$SMOKE" == true ]]; then
+            blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/render.py
+          else
+            blender -b --disable-autoexec "$SCENE" --python-exit-code 1 --python scripts/render.py
+          fi
+      - name: Upload frame shard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.id }}
+          path: render-output/
+          if-no-files-found: warn
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
+  assemble:
+    name: Verify frames and assemble animation
+    needs: [plan, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: downloaded-frames
+          merge-multiple: true
+      - name: Verify and encode
+        env:
+          RENDER_CONFIG: ${{ needs.plan.outputs.config }}
+          RENDER_MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          python3 scripts/assemble.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-result
+          path: final/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
