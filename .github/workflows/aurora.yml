@@ -1,0 +1,103 @@
+name: AURORA cinematic demo
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scenes/aurora.py'
+      - '.github/workflows/aurora.yml'
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      config: ${{ steps.plan.outputs.config }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      parallel: ${{ steps.plan.outputs.parallel }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .blender-cache
+          key: blender-linux-x64-v2-5.3.0
+      - run: bash scripts/install-blender.sh 5.3.0
+      - name: Generate animated .blend scene
+        run: blender -b --factory-startup --python-exit-code 1 --python scenes/aurora.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aurora-blend
+          path: scenes/aurora.blend
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Plan 72 frames across 18 jobs
+        id: plan
+        run: |
+          export SMOKE=false SCENE=scenes/aurora.blend VERSION=5.3.0 START=1 END=72
+          export WORKERS=18 PARALLEL=18 ENGINE=CYCLES WIDTH=960 HEIGHT=540 SCALE=100
+          export SAMPLES=64 DENOISER=OIDN DEVICE=CPU RUNNER=ubuntu-24.04 FORMAT=PNG FPS=24 VIDEO=true THREADS=0
+          python3 scripts/plan.py
+  render:
+    needs: prepare
+    name: AURORA frames ${{ matrix.start }}–${{ matrix.end }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.prepare.outputs.parallel) }}
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .blender-cache
+          key: blender-linux-x64-v2-5.3.0
+      - run: bash scripts/install-blender.sh 5.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: aurora-blend
+          path: scenes
+      - name: Render cinematic frame shard
+        env:
+          RENDER_CONFIG: ${{ needs.prepare.outputs.config }}
+          RENDER_SHARD: ${{ toJSON(matrix) }}
+          RENDER_OUTPUT: render-output
+        run: blender -b --disable-autoexec scenes/aurora.blend --python-exit-code 1 --python scripts/render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frames-${{ matrix.id }}
+          path: render-output/
+          if-no-files-found: warn
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+  assemble:
+    needs: [prepare, render]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: downloaded-frames
+          merge-multiple: true
+      - name: Verify frames and encode cinematic MP4
+        env:
+          RENDER_CONFIG: ${{ needs.prepare.outputs.config }}
+          RENDER_MATRIX: ${{ needs.prepare.outputs.matrix }}
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          python3 scripts/assemble.py
+          cp downloaded-frames/frame_000036.png final/aurora-still.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aurora-animation
+          path: final/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
