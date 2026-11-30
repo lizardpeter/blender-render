@@ -43,3 +43,18 @@ Use GitHub-hosted runners for eligible software-project rendering such as test/r
 ## Smoke test
 
 Changes to scripts or the workflow on main automatically trigger a 128×128, two-frame, two-sample factory-scene Cycles render split across two runners, exercising installation, rendering, artifacts and MP4 assembly. Normal renders are manually triggered.
+
+## Product studio collection
+
+[Run the product studio workflow](https://github.com/lizardpeter/blender-render/actions/workflows/product-studios.yml) to build four native Blender scenes and render each at 1280 × 960, 128 Cycles samples with OIDN. The generator lives in `scenes/product_studios.py`.
+
+| Studio | Style | Placeholder |
+|---|---|---|
+| Pearl | White cyclorama, ivory arch, champagne accents | Élan perfume |
+| Noir | Obsidian and bronze, warm dramatic lighting | Noir perfume |
+| Blush | Dusty rose arch, cream tiers, crystal and blossoms | Rosé serum |
+| Neon | Graphite and glass, cyan/magenta lighting | Pulse speaker |
+
+Each artifact includes the editable .blend and actual PNG render. The final collection artifact combines all four. Collections separate architecture, props, replaceable product, lights and cameras. To replace a product, delete or hide the placeholder collection, place your object on the main podium, and adjust the hero camera and lighting as desired. A second wider camera is included for inspection. All materials and meshes are procedural/native; no external textures or assets are required.
+
+Local generation: `STUDIO=pearl blender -b --factory-startup --python-exit-code 1 --python scenes/product_studios.py` (substitute noir, blush or neon). Output defaults to `studio-output/`.
