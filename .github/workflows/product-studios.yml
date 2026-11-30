@@ -1,0 +1,55 @@
+name: Product studio collection
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scenes/product_studios.py'
+      - '.github/workflows/product-studios.yml'
+permissions:
+  contents: read
+jobs:
+  studio:
+    name: Studio / ${{ matrix.studio }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        studio: [pearl, noir, blush, neon]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: .blender-cache
+          key: blender-linux-x64-v2-5.3.0
+      - run: bash scripts/install-blender.sh 5.3.0
+      - name: Build and render native Blender studio
+        env:
+          STUDIO: ${{ matrix.studio }}
+        run: blender -b --factory-startup --python-exit-code 1 --python scenes/product_studios.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.studio }}
+          path: studio-output/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+  package:
+    needs: studio
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio-*
+          path: collection
+          merge-multiple: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: product-studio-collection
+          path: collection/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
