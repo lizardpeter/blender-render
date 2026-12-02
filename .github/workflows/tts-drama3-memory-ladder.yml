@@ -83,6 +83,8 @@ jobs:
           print(data)
           assert free > file.size + 3*1024**3, "Insufficient physical disk for exact weights plus workspace"
           PY
+          MODEL_REV=$(python -c 'import json; print(json.load(open("output/diagnostics/model.json"))["revision"])')
+          MODEL_BYTES=$(python -c 'import json; print(json.load(open("output/diagnostics/model.json"))["bytes"])')
           hf download "$HF_REPO" "$HF_FILE" --revision "$MODEL_REV" --local-dir weights
           mv "weights/$HF_FILE" weights/model.gguf
           test "$(stat -c %s weights/model.gguf)" = "$MODEL_BYTES"
@@ -98,9 +100,10 @@ jobs:
             target=$((MODEL_BYTES + 6*1024**3 - 12*1024**3))
             if ((target < 4*1024**3)); then target=$((4*1024**3)); fi
             if ((available < target + 3*1024**3)); then
-              echo "Cannot allocate requested swap: $target bytes; available: $available" | tee -a output/diagnostics/swap-status.txt
-              return 1
+              target=$((available - 3*1024**3))
+              echo "Reducing swap to available disk: $target bytes" | tee -a output/diagnostics/swap-status.txt
             fi
+            if ((target < 1024**3)); then return 1; fi
             sudo fallocate -l "$target" "$PWD/weights/runner.swap" &&
             sudo chmod 600 "$PWD/weights/runner.swap" &&
             sudo mkswap "$PWD/weights/runner.swap" &&
@@ -113,8 +116,8 @@ jobs:
           TEXT
           mode=staged
           if [[ "$ENGINE" == speech ]]; then
-            mode=swap-resident
-            enable_swap || exit 2
+            mode=cpu-default
+            # Attempt the native CPU loader first: file mapping may avoid swap entirely.
           fi
           run_take() {
             local mode="$1" id="$2" line="$3" seed="$4" wav="output/raw/$2.wav"
@@ -149,7 +152,7 @@ jobs:
           trap 'kill "$monitor" 2>/dev/null || true' EXIT
           first=$(head -1 output/scripts.txt)
           if ! run_take "$mode" shorts "$first" 123; then
-            if [[ "$ENGINE" == audio && "$mode" == staged ]]; then
+            if [[ "$mode" == staged || "$mode" == cpu-default ]]; then
               enable_swap || exit 3
               mode=swap-resident
               run_take "$mode" shorts "$first" 123 || exit 4
