@@ -61,64 +61,64 @@ jobs:
             git -C engine checkout --detach 24e54f47902a662d05799b608d5c817fedd78c34
             git -C engine submodule update --init --recursive --depth 1
             python - <<'PY'
-            from pathlib import Path
-            h=Path("engine/src/common/model-file.h")
-            c=Path("engine/src/common/model-file.cpp")
-            a=h.read_text()
-            b=c.read_text()
-            def replace_once(s,old,new):
-                assert s.count(old)==1, (old,s.count(old))
-                return s.replace(old,new,1)
-            a=replace_once(a,"#include <unordered_map>","#include <unordered_map>\n#include <unordered_set>")
-            a=replace_once(a,"void allocate(const std::function<ggml_backend_t(const std::string & name)> & place);","void allocate(const std::function<ggml_backend_t(const std::string & name)> & place, bool allow_mapping = false);")
-            a=replace_once(a,"    /** The buffers of the loaded tensors, one for each context of kept_. */","    // Mapping must outlive the backend buffers (reverse member destruction order).\n    std::shared_ptr<void> file_mapping_;\n    std::unordered_set<ggml_tensor *> mapped_weights_;\n    /** The buffers of the loaded tensors, one for each context of kept_. */")
-            b=replace_once(b,'#include "model-file.h"','#include "model-file.h"\n#include "ggml-cpu.h"\n#include <cstdlib>\n#if defined(__linux__)\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n#endif')
-            b=replace_once(b,"allocate([&](const std::string & name) { return !keep || keep(name) ? backend : nullptr; });","allocate([&](const std::string & name) { return !keep || keep(name) ? backend : nullptr; }, true);")
-            b=replace_once(b,"    allocate(place);","    allocate(place, true);")
-            b=replace_once(b,"void ModelFile::allocate(const std::function<ggml_backend_t(const std::string & name)> & place) {","void ModelFile::allocate(const std::function<ggml_backend_t(const std::string & name)> & place, bool allow_mapping) {")
-            old="        buffers_.emplace_back(ggml_backend_alloc_ctx_tensors(kept_[i].get(), backends[i]), ggml_backend_buffer_free);"
-            new=r'''#if defined(__linux__)
-                    const char * flag = std::getenv("SPEECH_FILE_BACKED_WEIGHTS");
-                    if (allow_mapping && flag && std::strcmp(flag, "1") == 0 && ggml_backend_is_cpu(backends[i])) {
-                        const size_t bytes = static_cast<size_t>(file_bytes());
-                        if (!file_mapping_) {
-                            const int fd = ::open(path_.c_str(), O_RDONLY);
-                            if (fd < 0) throw Error(Fault::Io, "cannot open mmap weights: " + path_);
-                            void * ptr = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
-                            ::close(fd);
-                            if (ptr == MAP_FAILED) throw Error(Fault::OutOfMemory, "cannot map weights: " + path_);
-                            file_mapping_ = std::shared_ptr<void>(ptr, [bytes](void * p) { ::munmap(p, bytes); });
-                        }
-                        buffers_.emplace_back(ggml_backend_cpu_buffer_from_ptr(file_mapping_.get(), bytes), ggml_backend_buffer_free);
-                        if (!buffers_.back()) throw Error(Fault::OutOfMemory, "cannot create mapped CPU buffer");
-                        auto * buffer = buffers_.back().get();
-                        ggml_backend_buffer_set_usage(buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
-                        size_t mapped_bytes = 0;
-                        size_t mapped_count = 0;
-                        for (int64_t j = 0; j < n; ++j) {
-                            auto * t = ggml_get_tensor(kept_[i].get(), gguf_get_tensor_name(gguf_.get(), j));
-                            if (!t) continue;
-                            const uint64_t offset = gguf_get_data_offset(gguf_.get()) + gguf_get_tensor_offset(gguf_.get(), j);
-                            const size_t length = ggml_backend_buffer_get_alloc_size(buffer, t);
-                            if (offset > bytes || length > bytes - offset) throw Error(Fault::File, "mapped tensor outside GGUF");
-                            void * addr = static_cast<char *>(file_mapping_.get()) + offset;
-                            if (ggml_backend_tensor_alloc(buffer, t, addr) != GGML_STATUS_SUCCESS)
-                                throw Error(Fault::OutOfMemory, "cannot initialize mapped CPU tensor");
-                            mapped_weights_.insert(t);
-                            mapped_bytes += ggml_nbytes(t);
-                            ++mapped_count;
-                        }
-                        std::fprintf(stderr, "FILE_BACKED_WEIGHTS: %zu tensors, %zu tensor bytes, %zu mapped file bytes\n", mapped_count, mapped_bytes, bytes);
-                        continue;
-                    }
-            #endif
-                    buffers_.emplace_back(ggml_backend_alloc_ctx_tensors(kept_[i].get(), backends[i]), ggml_backend_buffer_free);'''
-            b=replace_once(b,old,new)
-            b=replace_once(b,"        ggml_tensor * t = it->second;\n        const size_t size = ggml_nbytes(t);","        ggml_tensor * t = it->second;\n        if (mapped_weights_.count(t)) continue;\n        const size_t size = ggml_nbytes(t);")
-            h.write_text(a)
-            c.write_text(b)
-            print("Applied opt-in Linux CPU file mapping; ordinary copies and GPU allocations unchanged.")
-            PY
+          from pathlib import Path
+          h=Path("engine/src/common/model-file.h")
+          c=Path("engine/src/common/model-file.cpp")
+          a=h.read_text()
+          b=c.read_text()
+          def replace_once(s,old,new):
+              assert s.count(old)==1, (old,s.count(old))
+              return s.replace(old,new,1)
+          a=replace_once(a,"#include <unordered_map>","#include <unordered_map>\n#include <unordered_set>")
+          a=replace_once(a,"void allocate(const std::function<ggml_backend_t(const std::string & name)> & place);","void allocate(const std::function<ggml_backend_t(const std::string & name)> & place, bool allow_mapping = false);")
+          a=replace_once(a,"    /** The buffers of the loaded tensors, one for each context of kept_. */","    // Mapping must outlive the backend buffers (reverse member destruction order).\n    std::shared_ptr<void> file_mapping_;\n    std::unordered_set<ggml_tensor *> mapped_weights_;\n    /** The buffers of the loaded tensors, one for each context of kept_. */")
+          b=replace_once(b,'#include "model-file.h"','#include "model-file.h"\n#include "ggml-cpu.h"\n#include <cstdlib>\n#if defined(__linux__)\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n#endif')
+          b=replace_once(b,"allocate([&](const std::string & name) { return !keep || keep(name) ? backend : nullptr; });","allocate([&](const std::string & name) { return !keep || keep(name) ? backend : nullptr; }, true);")
+          b=replace_once(b,"    allocate(place);","    allocate(place, true);")
+          b=replace_once(b,"void ModelFile::allocate(const std::function<ggml_backend_t(const std::string & name)> & place) {","void ModelFile::allocate(const std::function<ggml_backend_t(const std::string & name)> & place, bool allow_mapping) {")
+          old="        buffers_.emplace_back(ggml_backend_alloc_ctx_tensors(kept_[i].get(), backends[i]), ggml_backend_buffer_free);"
+          new=r'''#if defined(__linux__)
+                  const char * flag = std::getenv("SPEECH_FILE_BACKED_WEIGHTS");
+                  if (allow_mapping && flag && std::strcmp(flag, "1") == 0 && ggml_backend_is_cpu(backends[i])) {
+                      const size_t bytes = static_cast<size_t>(file_bytes());
+                      if (!file_mapping_) {
+                          const int fd = ::open(path_.c_str(), O_RDONLY);
+                          if (fd < 0) throw Error(Fault::Io, "cannot open mmap weights: " + path_);
+                          void * ptr = ::mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+                          ::close(fd);
+                          if (ptr == MAP_FAILED) throw Error(Fault::OutOfMemory, "cannot map weights: " + path_);
+                          file_mapping_ = std::shared_ptr<void>(ptr, [bytes](void * p) { ::munmap(p, bytes); });
+                      }
+                      buffers_.emplace_back(ggml_backend_cpu_buffer_from_ptr(file_mapping_.get(), bytes), ggml_backend_buffer_free);
+                      if (!buffers_.back()) throw Error(Fault::OutOfMemory, "cannot create mapped CPU buffer");
+                      auto * buffer = buffers_.back().get();
+                      ggml_backend_buffer_set_usage(buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+                      size_t mapped_bytes = 0;
+                      size_t mapped_count = 0;
+                      for (int64_t j = 0; j < n; ++j) {
+                          auto * t = ggml_get_tensor(kept_[i].get(), gguf_get_tensor_name(gguf_.get(), j));
+                          if (!t) continue;
+                          const uint64_t offset = gguf_get_data_offset(gguf_.get()) + gguf_get_tensor_offset(gguf_.get(), j);
+                          const size_t length = ggml_backend_buffer_get_alloc_size(buffer, t);
+                          if (offset > bytes || length > bytes - offset) throw Error(Fault::File, "mapped tensor outside GGUF");
+                          void * addr = static_cast<char *>(file_mapping_.get()) + offset;
+                          if (ggml_backend_tensor_alloc(buffer, t, addr) != GGML_STATUS_SUCCESS)
+                              throw Error(Fault::OutOfMemory, "cannot initialize mapped CPU tensor");
+                          mapped_weights_.insert(t);
+                          mapped_bytes += ggml_nbytes(t);
+                          ++mapped_count;
+                      }
+                      std::fprintf(stderr, "FILE_BACKED_WEIGHTS: %zu tensors, %zu tensor bytes, %zu mapped file bytes\n", mapped_count, mapped_bytes, bytes);
+                      continue;
+                  }
+          #endif
+                  buffers_.emplace_back(ggml_backend_alloc_ctx_tensors(kept_[i].get(), backends[i]), ggml_backend_buffer_free);'''
+          b=replace_once(b,old,new)
+          b=replace_once(b,"        ggml_tensor * t = it->second;\n        const size_t size = ggml_nbytes(t);","        ggml_tensor * t = it->second;\n        if (mapped_weights_.count(t)) continue;\n        const size_t size = ggml_nbytes(t);")
+          h.write_text(a)
+          c.write_text(b)
+          print("Applied opt-in Linux CPU file mapping; ordinary copies and GPU allocations unchanged.")
+          PY
             git -C engine diff > output/diagnostics/mmap.patch
             cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
             cmake --build engine/build --config Release -j 4
